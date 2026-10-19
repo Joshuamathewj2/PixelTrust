@@ -112,7 +112,7 @@ Instead of a simple *real/fake* label, PixelTrust provides **confidence scores a
 ```bash
 cd backend
 pip install -r requirements.txt
-python main.py
+python api.py
 ```
 
 ### Frontend Setup

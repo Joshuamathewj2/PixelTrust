@@ -79,42 +79,83 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
     name: string;
     severity: string;
     description: string;
+    module?: string;
+  }
+
+  interface AuthenticityMarker {
+    name: string;
+    description: string;
+    module?: string;
   }
 
   interface ForensicResult {
     score: number;
+    classification?: string;
+    confidence?: string;
+    ai_probability?: number;
+    manipulation_probability?: number;
     risk_level: string;
     signals: ForensicSignal[];
+    authenticity_markers?: AuthenticityMarker[];
     verdict: string;
+    summary?: string;
     domain_insight: string;
+    provenance_context?: string;
+    processing_ms?: number;
+    engine_version?: string;
+    image?: {
+      format: string;
+      width: number;
+      height: number;
+      bytes: number;
+      sha256: string;
+    };
+    log_odds?: {
+      ai: number;
+      manipulation: number;
+      by_module: Record<string, { ai: number; manipulation: number }>;
+    };
   }
 
   const [forensicResult, setForensicResult] = useState<ForensicResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleVerify = async () => {
     if (!uploadedFile) return;
 
     setVerificationStatus('verifying');
+    setErrorMessage(null);
 
     const formData = new FormData();
     formData.append('image', uploadedFile);
     formData.append('domain', domainKey);
 
+    const defaultApi =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        ? 'http://localhost:5000'
+        : 'https://pixeltrust-backend.onrender.com';
+    const apiBase = (import.meta as any).env?.VITE_API_URL || defaultApi;
+
     try {
-      const response = await fetch('https://pixeltrust-backend.onrender.com/verify', {
+      const response = await fetch(`${apiBase}/verify`, {
         method: 'POST',
         body: formData,
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Server responded with ${response.status}`);
+      }
+
       setForensicResult(data);
 
       if (data.score > 80) setVerificationStatus('authentic');
       else if (data.score > 50) setVerificationStatus('partial');
       else setVerificationStatus('tampered');
-    } catch (error) {
+    } catch (error: any) {
       console.error('Verification failed:', error);
-      setVerificationStatus('tampered'); // Fallback or show error
+      setErrorMessage(error?.message || 'Could not reach local backend at http://localhost:5000');
+      setVerificationStatus('idle');
     }
   };
 
@@ -447,6 +488,7 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                       setUploadedFile(null);
                       setVerificationStatus('idle');
                       setForensicResult(null);
+                      setErrorMessage(null);
                     }}
                     className="text-sm text-white/60 hover:text-white transition-colors"
                   >
@@ -457,6 +499,16 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
             </div>
           </div>
         </motion.div>
+
+        {errorMessage && (
+          <motion.div
+            className="mb-8 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-center"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            {errorMessage}
+          </motion.div>
+        )}
 
         {/* Verify Button */}
         {uploadedFile && verificationStatus === 'idle' && (
@@ -505,7 +557,7 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                 <Loader2 className="w-16 h-16 mx-auto" style={{ color }} />
               </motion.div>
               <p className="text-xl text-white mt-6">
-                Analyzing pixels and spectral data...
+                Analyzing pixels, CFA demosaicing, noise & spectral data...
               </p>
               <motion.div
                 className="text-sm text-white/50 mt-2"
@@ -518,7 +570,7 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                   repeat: Infinity,
                 }}
               >
-                PixelTrust Intelligence Engine active
+                PixelTrust Forensic Engine v2.0 active
               </motion.div>
             </motion.div>
           )}
@@ -575,17 +627,72 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                   </div>
 
                   <div className="flex-1 space-y-4">
-                    <div className="flex items-center space-x-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <span
                         className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider"
                         style={{ background: `${getResultColor()}20`, color: getResultColor(), border: `1px solid ${getResultColor()}40` }}
                       >
                         {forensicResult.risk_level}
                       </span>
-                      <span className="text-white/40 text-xs font-mono">ID: PT-{Math.random().toString(36).substr(2, 9).toUpperCase()}</span>
+                      {forensicResult.confidence && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-mono uppercase bg-white/10 text-white/70">
+                          Confidence: {forensicResult.confidence}
+                        </span>
+                      )}
+                      {forensicResult.engine_version && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-mono bg-white/5 text-white/50">
+                          Engine v{forensicResult.engine_version}
+                          {forensicResult.processing_ms ? ` • ${forensicResult.processing_ms}ms` : ''}
+                        </span>
+                      )}
+                      {forensicResult.image?.sha256 && (
+                        <span className="text-white/40 text-xs font-mono">
+                          SHA-256: {forensicResult.image.sha256.slice(0, 12)}…
+                        </span>
+                      )}
                     </div>
-                    <h2 className="text-4xl font-bold text-white">{forensicResult.verdict}</h2>
-                    <p className="text-white/60 text-lg leading-relaxed">{forensicResult.domain_insight}</p>
+                    <h2 className="text-3xl md:text-4xl font-bold text-white">{forensicResult.verdict}</h2>
+                    {forensicResult.summary && (
+                      <p className="text-white/80 text-base leading-relaxed">{forensicResult.summary}</p>
+                    )}
+                    <p className="text-white/60 text-base leading-relaxed">{forensicResult.domain_insight}</p>
+
+                    {(typeof forensicResult.ai_probability === 'number' || typeof forensicResult.manipulation_probability === 'number') && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                        {typeof forensicResult.ai_probability === 'number' && (
+                          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                            <div className="text-[11px] uppercase text-white/40 font-mono">AI Probability</div>
+                            <div className="text-lg font-bold font-mono text-white">
+                              {(forensicResult.ai_probability * 100).toFixed(1)}%
+                            </div>
+                          </div>
+                        )}
+                        {typeof forensicResult.manipulation_probability === 'number' && (
+                          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                            <div className="text-[11px] uppercase text-white/40 font-mono">Edit / Splice Prob</div>
+                            <div className="text-lg font-bold font-mono text-white">
+                              {(forensicResult.manipulation_probability * 100).toFixed(1)}%
+                            </div>
+                          </div>
+                        )}
+                        {forensicResult.image && (
+                          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                            <div className="text-[11px] uppercase text-white/40 font-mono">Format & Size</div>
+                            <div className="text-sm font-bold font-mono text-white">
+                              {forensicResult.image.format} • {forensicResult.image.width}×{forensicResult.image.height}
+                            </div>
+                          </div>
+                        )}
+                        {forensicResult.provenance_context && (
+                          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                            <div className="text-[11px] uppercase text-white/40 font-mono">Provenance</div>
+                            <div className="text-sm font-bold font-mono uppercase text-white">
+                              {forensicResult.provenance_context}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -595,7 +702,7 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                 <div className="bg-white/5 border border-white/10 rounded-3xl p-8 backdrop-blur-xl space-y-6">
                   <h3 className="text-xl font-bold flex items-center space-x-2">
                     <AlertTriangle className="w-5 h-5 text-white/60" />
-                    <span>Detection Signals</span>
+                    <span>Forensic Findings</span>
                   </h3>
                   <div className="space-y-4">
                     {forensicResult.signals.map((signal, idx) => (
@@ -607,7 +714,14 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                         transition={{ delay: idx * 0.1 }}
                       >
                         <div className="flex justify-between items-start mb-2">
-                          <span className="font-bold text-white/90">{signal.name}</span>
+                          <div>
+                            <span className="font-bold text-white/90">{signal.name}</span>
+                            {signal.module && (
+                              <span className="ml-2 text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/10 text-white/50">
+                                {signal.module}
+                              </span>
+                            )}
+                          </div>
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${signal.severity === 'High' ? 'bg-red-500/20 text-red-500' :
                               signal.severity === 'Medium' ? 'bg-yellow-500/20 text-yellow-500' : `${color}20`
@@ -617,10 +731,34 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                             {signal.severity}
                           </span>
                         </div>
-                        <p className="text-sm text-white/40">{signal.description}</p>
+                        <p className="text-sm text-white/50">{signal.description}</p>
                       </motion.div>
                     ))}
-                    {forensicResult.signals.length === 0 && (
+                    {forensicResult.authenticity_markers && forensicResult.authenticity_markers.map((marker, idx) => (
+                      <motion.div
+                        key={`marker-${idx}`}
+                        className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 transition-colors"
+                        initial={{ opacity: 0, x: -20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: (forensicResult.signals.length + idx) * 0.1 }}
+                      >
+                        <div className="flex justify-between items-start mb-2">
+                          <div>
+                            <span className="font-bold text-emerald-300">{marker.name}</span>
+                            {marker.module && (
+                              <span className="ml-2 text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300/70">
+                                {marker.module}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-emerald-500/20 text-emerald-400">
+                            Authentic Signal
+                          </span>
+                        </div>
+                        <p className="text-sm text-white/50">{marker.description}</p>
+                      </motion.div>
+                    ))}
+                    {forensicResult.signals.length === 0 && (!forensicResult.authenticity_markers || forensicResult.authenticity_markers.length === 0) && (
                       <p className="text-white/40 italic">No significant anomalies detected.</p>
                     )}
                   </div>
@@ -629,22 +767,43 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                 <div className="bg-white/5 border border-white/10 rounded-3xl p-8 backdrop-blur-xl space-y-6">
                   <h3 className="text-xl font-bold flex items-center space-x-2">
                     <CheckCircle2 className="w-5 h-5 text-white/60" />
-                    <span>Integrity Report</span>
+                    <span>Module Integrity Report</span>
                   </h3>
                   <div className="space-y-4">
-                    {[
-                      { label: "Pixel Consistency", status: forensicResult.score > 70 ? "Stable" : "Compromised" },
-                      { label: "Metadata Integrity", status: forensicResult.signals.some(s => s.name.includes("Metadata")) ? "Inconsistent" : "Verified" },
-                      { label: "Geospatial Alignment", status: "Verified" },
-                      { label: "Neural Signature", status: forensicResult.score < 50 ? "AI Detected" : "Human" }
-                    ].map((item, idx) => (
-                      <div key={idx} className="flex justify-between items-center py-3 border-b border-white/5 last:border-0">
-                        <span className="text-white/60">{item.label}</span>
-                        <span className="font-mono text-sm uppercase" style={{ color: item.status === 'Verified' || item.status === 'Stable' || item.status === 'Human' ? color : '#FF1744' }}>
-                          {item.status}
-                        </span>
-                      </div>
-                    ))}
+                    {([
+                      { key: 'metadata', label: 'Metadata & Provenance (EXIF / C2PA)' },
+                      { key: 'cfa', label: 'Bayer CFA Demosaicing Pattern' },
+                      { key: 'noise', label: 'Sensor Noise Homogeneity & Kurtosis' },
+                      { key: 'spectral', label: 'Spectral Frequency / Upsampling Peaks' },
+                      { key: 'jpeg', label: 'JPEG Quantization & ELA Consistency' },
+                    ]).map((mod, idx) => {
+                      const m = forensicResult.log_odds?.by_module?.[mod.key];
+                      const maxLogit = m ? Math.max(m.ai, m.manipulation) : 0;
+                      const minLogit = m ? Math.min(m.ai, m.manipulation) : 0;
+                      let status = 'Neutral';
+                      let statusColor = 'rgba(255,255,255,0.6)';
+                      if (maxLogit >= 0.8) {
+                        status = 'Anomaly Flagged';
+                        statusColor = '#FF1744';
+                      } else if (maxLogit > 0.15) {
+                        status = 'Caution';
+                        statusColor = '#FFD700';
+                      } else if (minLogit < -0.15) {
+                        status = 'Verified Authentic';
+                        statusColor = color;
+                      } else {
+                        status = 'Clean';
+                        statusColor = color;
+                      }
+                      return (
+                        <div key={idx} className="flex justify-between items-center py-3 border-b border-white/5 last:border-0">
+                          <span className="text-white/70 text-sm">{mod.label}</span>
+                          <span className="font-mono text-xs uppercase font-bold" style={{ color: statusColor }}>
+                            {status}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                   <div className="pt-4">
                     <button
@@ -652,6 +811,7 @@ export function DomainPage({ domainKey, title, tagline, color, description }: Do
                         setUploadedFile(null);
                         setVerificationStatus('idle');
                         setForensicResult(null);
+                        setErrorMessage(null);
                       }}
                       className="w-full py-4 rounded-xl bg-white/10 hover:bg-white/20 transition-all font-bold group flex items-center justify-center space-x-2"
                     >

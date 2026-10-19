@@ -4,6 +4,7 @@ frontend/dist
 
 # backend
 backend/__pycache__
+backend/venv/
 *.pyc
 
 # system
